@@ -1,5 +1,17 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { run as ingestRun } from "./ingest.ts";
 
@@ -77,6 +89,62 @@ export function mergeClaudeSessionStartHook(settingsPath: string, scriptPath: st
   root.hooks = hooks;
   writeJson(settingsPath, root);
   return { changed: true, reason: "added SessionStart hook" };
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code skills: every `skills/<name>/` dir in this repo is symlinked to
+// `<claude skills dir>/<name>`, so one install gives /recall and /find-session.
+// ---------------------------------------------------------------------------
+
+export function claudeSkillsDir(): string {
+  return process.env.TOTAL_RECALL_CLAUDE_SKILLS_DIR ?? join(homedir(), ".claude", "skills");
+}
+
+/** Absolute path to the repo's `skills/` dir, resolved from this file's location. */
+export function repoSkillsDir(): string {
+  return join(import.meta.dir, "..", "..", "skills");
+}
+
+/** Moves a real file or dir to `<skills dir's parent>/skills.total-recall.bak/<name>` (numbered if taken), outside the skills dir because Claude Code loads every folder in it. */
+function moveAside(path: string): void {
+  const bakDir = join(dirname(dirname(path)), "skills.total-recall.bak");
+  mkdirSync(bakDir, { recursive: true });
+  let bak = join(bakDir, basename(path));
+  for (let n = 1; existsSync(bak) || isSymlink(bak); n++) bak = join(bakDir, `${basename(path)}.${n}`);
+  renameSync(path, bak);
+}
+
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function linkSkill(target: string, source: string): MergeResult {
+  let reason = "linked";
+  if (isSymlink(target)) {
+    const old = readlinkSync(target);
+    if (old === source) return { changed: false, reason: "already linked" };
+    reason = `replaced symlink -> ${old}`;
+    rmSync(target);
+  } else if (existsSync(target)) {
+    moveAside(target);
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  symlinkSync(source, target);
+  return { changed: true, reason };
+}
+
+export function linkSkills(skillsDir: string, repoSkills: string): string[] {
+  if (!existsSync(repoSkills)) return [];
+  return readdirSync(repoSkills, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const target = join(skillsDir, d.name);
+      return describe(`Claude Code skill ${d.name}`, target, linkSkill(target, join(repoSkills, d.name)));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -189,6 +257,7 @@ export function run(args: string[]): void {
       const scriptPath = sessionStartHookScriptPath();
       lines.push(describe("Claude Code SessionStart hook", settingsPath, mergeClaudeSessionStartHook(settingsPath, scriptPath)));
     }
+    lines.push(...linkSkills(claudeSkillsDir(), repoSkillsDir()));
   } else {
     lines.push("Claude Code: not detected (~/.claude not found), skipped");
   }

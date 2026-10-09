@@ -278,6 +278,7 @@ describe("init config merge", () => {
       TOTAL_RECALL_CODEX_CONFIG: codexPath,
       TOTAL_RECALL_OPENCODE_CONFIG: opencodePath,
       TOTAL_RECALL_CLAUDE_SETTINGS: settingsPath,
+      TOTAL_RECALL_CLAUDE_SKILLS_DIR: join(FIXTURE_DIR, "run-skills"),
     };
     const prev: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(env)) {

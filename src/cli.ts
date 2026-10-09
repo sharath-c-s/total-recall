@@ -13,6 +13,9 @@ const COMMANDS = [
   "ask",
   "summarize",
   "enrich",
+  "sessions",
+  "digest",
+  "resume",
 ] as const;
 
 export interface Command {
