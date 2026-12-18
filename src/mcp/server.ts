@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Database } from "bun:sqlite";
 import { buildWhere, search as dbSearch } from "../store/db.ts";
 import type { SearchFilters, SearchHit } from "../types.ts";
@@ -252,5 +253,40 @@ export async function startStdioServer(db: Database): Promise<void> {
       prev?.();
       resolve();
     };
+  });
+}
+
+export interface HttpServerOptions {
+  host: string;
+  port: number;
+}
+
+/**
+ * Serves the recall MCP tools over streamable HTTP at `http://<host>:<port>/mcp`, so one
+ * long-lived process serves every Claude Code, Codex, and opencode session instead of
+ * one stdio child each. Stateless: every POST gets a fresh server and transport, so no
+ * session survives between requests and a restart drops nothing a client must replay.
+ * That holds because every tool is a read-only query against `db`.
+ */
+export function startHttpServer(db: Database, options: HttpServerOptions): ReturnType<typeof Bun.serve> {
+  return Bun.serve({
+    hostname: options.host,
+    port: options.port,
+    async fetch(request) {
+      if (new URL(request.url).pathname !== "/mcp") {
+        return new Response("not found", { status: 404 });
+      }
+      const server = createRecallMcpServer(db);
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      await server.connect(transport);
+      try {
+        return await transport.handleRequest(request);
+      } finally {
+        await server.close();
+      }
+    },
   });
 }
